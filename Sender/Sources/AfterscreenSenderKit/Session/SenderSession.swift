@@ -1,6 +1,7 @@
 import CoreGraphics
 import CryptoKit
 import Foundation
+import os
 import AfterscreenCore
 
 /// Connection carrying sound; set on main, read by audio
@@ -117,6 +118,8 @@ public final class SenderSession {
     private var route: Route?
     /// Other links' routes, tried when all chosen-link routes fail
     private var fallback: [Route] = []
+    /// Why each route failed, for the final message
+    private var routeErrors: [Error] = []
     /// Cursor and audio channel; never waits behind queued frames
     /// Main connection is the fallback
     private var cursorConnection: Connection? { didSet { routeSound() } }
@@ -376,7 +379,7 @@ public final class SenderSession {
                 fallback = []
                 return connect(others)
             }
-            return end(L10n.t("Could not reach \(target.name)", "\(target.name)에 연결할 수 없습니다"))
+            return end(SenderSession.unreachableMessage(name: target.name, errors: routeErrors))
         }
         update { $0.state = L10n.t("Connecting via \(LinkLabel.name(route.kind))", "\(LinkLabel.name(route.kind))로 연결 중") }
         Connection.connect(host: route.address, port: target.port,
@@ -388,7 +391,10 @@ public final class SenderSession {
                 }
                 switch result {
                 case let .success(c): self.connected(c, route: route)
-                case .failure: self.connect(Array(routes.dropFirst()))
+                case let .failure(error):
+                    SenderSession.log.notice("route \(LinkLabel.name(route.kind), privacy: .public) via \(route.interface, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                    self.routeErrors.append(error)
+                    self.connect(Array(routes.dropFirst()))
                 }
             }
         }
@@ -1438,5 +1444,21 @@ public final class SenderSession {
     private func update(_ change: (inout SenderSnapshot) -> Void) {
         change(&snapshot)
         onUpdate?(snapshot)
+    }
+}
+
+extension SenderSession {
+    static let log = Logger(subsystem: "io.github.lakystars.afterscreen.sender", category: "session")
+
+    /// Every route refused with no route to host, though Bonjour found the receiver:
+    /// macOS Local Network privacy blocks the app, as it can after a restart
+    static func unreachableMessage(name: String, errors: [Error]) -> String {
+        let blocked = !errors.isEmpty && errors.allSatisfy {
+            if case let TransportError.system(_, code) = $0 { return code == EHOSTUNREACH || code == ENETUNREACH }
+            return false
+        }
+        guard blocked else { return L10n.t("Could not reach \(name)", "\(name)에 연결할 수 없습니다") }
+        return L10n.t("Could not reach \(name). If Local Network access is on, turn Afterscreen off and on in System Settings > Privacy & Security > Local Network, then quit and reopen Afterscreen.",
+                      "\(name)에 연결할 수 없습니다. 로컬 네트워크 접근이 켜져 있다면 시스템 설정 > 개인정보 보호 및 보안 > 로컬 네트워크에서 Afterscreen을 껐다 켜고, Afterscreen을 종료한 뒤 다시 여세요.")
     }
 }

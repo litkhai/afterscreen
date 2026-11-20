@@ -956,3 +956,22 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual((0..<5).map(Discovery.retryDelay(after:)), [2, 4, 8, 15, 15])
     }
 }
+
+final class UnreachableMessageTests: XCTestCase {
+    func testNoRouteToHostOnEveryRouteHintsAtLocalNetwork() {
+        let errors: [Error] = [TransportError.system("connect", EHOSTUNREACH), TransportError.system("connect", EHOSTUNREACH)]
+        XCTAssertTrue(SenderSession.unreachableMessage(name: "iMac", errors: errors).contains("Local Network")
+                      || SenderSession.unreachableMessage(name: "iMac", errors: errors).contains("로컬 네트워크"))
+    }
+
+    func testTimeoutKeepsThePlainMessage() {
+        let errors: [Error] = [TransportError.system("connect", EHOSTUNREACH), TransportError.timeout]
+        let message = SenderSession.unreachableMessage(name: "iMac", errors: errors)
+        XCTAssertFalse(message.contains("Local Network") || message.contains("로컬 네트워크"))
+    }
+
+    func testNoErrorsKeepsThePlainMessage() {
+        let message = SenderSession.unreachableMessage(name: "iMac", errors: [])
+        XCTAssertFalse(message.contains("Local Network") || message.contains("로컬 네트워크"))
+    }
+}
